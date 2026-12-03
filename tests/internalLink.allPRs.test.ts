@@ -24,6 +24,40 @@ describe("Internal Asana link test", () => {
         expect(dm.fail).not.toHaveBeenCalled()
     })
 
+    it.each(['Asana:', 'asana:', 'ASANA:'])("accepts a link in the %s field", async (field) => {
+        dm.danger.github.pr.body = `${field} https://app.asana.com/1/1234/project/5678/task/9012`
+
+        await internalLink()
+
+        expect(dm.fail).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        'Task/Issue URL:\nAsana: https://app.asana.com/1/1234/project/5678/task/9012',
+        'Asana:\nTask/Issue URL: https://app.asana.com/0/0001/0002/f',
+        'Task/Issue URL: https://app.asana.com/0/0001/0002/f\nAsana: https://app.asana.com/1/1234/project/5678/task/9012',
+    ])("accepts at least one valid field in %s", async (body) => {
+        dm.danger.github.pr.body = body
+
+        await internalLink()
+
+        expect(dm.fail).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        'Asana:',
+        'Asana: https://app.asana.com/000010002/f',
+        'Task/Issue URL:\nAsana:',
+        'https://app.asana.com/0/0001/0002/f',
+    ])("fails when neither field contains a valid link in %s", async (body) => {
+        dm.danger.github.pr.body = body
+
+        await internalLink()
+
+        expect(dm.fail).toHaveBeenCalledTimes(1)
+        expect(dm.fail).toHaveBeenCalledWith("Please, don't forget to add a link to the internal task")
+    })
+
     it("fails when the description doesn't contain a link to Asana", async () => {
         dm.danger.github.pr.body = 'task/issue url:' 
 

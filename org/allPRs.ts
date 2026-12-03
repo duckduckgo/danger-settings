@@ -41,12 +41,11 @@ export const internalLink = async () => {
     let hasLink = false;
     // Warn when link to internal task is missing
     for (let bodyLine of danger.github.pr.body.toLowerCase().split(/\n/)) {
-        if (bodyLine.includes("task/issue url:")) {
+        if (bodyLine.includes("task/issue url:") || bodyLine.includes("asana:")) {
 
             let match = bodyLine.match(regex);
             if (!match || match.length < 2) {
-                fail("Please, don't forget to add a link to the internal task");
-                return;
+                continue;
             }
 
             hasLink = true;
