@@ -762,7 +762,7 @@ export const snapshotSubmodulePointer = async () => {
 // A best-effort heuristic and a self-triage reminder, not a validator of what the definitions say.
 // See https://app.asana.com/1/137249556945/project/1201392122292466/task/1219449170013612
 
-const privacyReviewLabel = "privacy review required";
+const privacyReviewLabel = "pixel privacy review required";
 const skipPixelCheckLabel = "skip pixel check";
 const pixelProtocols = /\b(?:PixelKit\.Event|PixelKitEvent|WideEventData|WideEventDataMeasuringInterval)\b/;
 const pixelDefinitionsPath = /^(iOS|macOS)\/PixelDefinitions\/(pixels|wide_events)\//;
