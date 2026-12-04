@@ -115,7 +115,7 @@ describe("pixel privacy gate", () => {
 
     describe("detection", () => {
         it("fails when a pixel name changes without a definitions update", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ [PIXEL_FILE]: {
                 before: PIXEL_SOURCE, after: PIXEL_SOURCE,
                 changes: [removed(9, `        case .shown: return "sample_shown"`), added(9, `        case .shown: return "sample_displayed"`)],
@@ -128,7 +128,7 @@ describe("pixel privacy gate", () => {
         })
 
         it("explains the report is not the full diff, without the reminder when definitions didn't change", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ [PIXEL_FILE]: { after: PIXEL_SOURCE, changes: [added(4, "    case shown")] } })
 
             await pixelPrivacyGate()
@@ -174,7 +174,7 @@ describe("pixel privacy gate", () => {
         it("detects extensions of pixel types declared in other files", async () => {
             execFileSyncMock.mockReturnValue("enum SamplePixel: PixelKit.Event {")
             const extensionSource = `extension SamplePixel {\n    var parameters: [String: String]? { ["source": "x"] }\n}\n`
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ "iOS/SamplePixel+Parameters.swift": { after: extensionSource, changes: [added(2, `    var parameters: [String: String]? { ["source": "x"] }`)] } })
 
             await pixelPrivacyGate()
@@ -191,7 +191,7 @@ describe("pixel privacy gate", () => {
 
         it("detects the iOS Pixel.Event enum", async () => {
             const source = `extension Pixel {\n    public enum Event {\n        case appLaunch\n    }\n}\n`
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ "iOS/Core/PixelEvent.swift": { after: source, changes: [added(3, "        case appLaunch")] } })
 
             await pixelPrivacyGate()
@@ -219,7 +219,7 @@ describe("pixel privacy gate", () => {
         })
 
         it("tells events with associated values apart", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ ...{ [DEFINITIONS_FILE]: { changes: [added(1, `"sample": {`)] } }, "iOS/Model.swift": { changes: [
                 removed(10, `        Pixel.fire(pixel: .appLaunchTime(time: bucket), withAdditionalParameters: params)`),
                 added(10, `        PixelKit.fire(Pixel.Event.appShowTime(time: bucket), options: .parameters(params))`),
@@ -251,7 +251,7 @@ describe("pixel privacy gate", () => {
         })
 
         it("detects a call site that sends a new parameter key", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ "iOS/Model.swift": { changes: [
                 removed(10, `        Pixel.fire(pixel: .appLaunch, withAdditionalParameters: ["source": source])`),
                 added(10, `        Pixel.fire(pixel: .appLaunch, withAdditionalParameters: ["source": source, "user": id])`),
@@ -329,11 +329,11 @@ describe("pixel privacy gate", () => {
 
             await pixelPrivacyGate()
             expect(failMessages()).toHaveLength(1)
-            expect(failMessages()[0]).toContain("privacy review required")
+            expect(failMessages()[0]).toContain("pixel privacy review required")
         })
 
         it("passes with the privacy label and reminds to check the definitions", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ ...pixelCodeChange, ...definitionsChange })
 
             await pixelPrivacyGate()
@@ -376,7 +376,7 @@ describe("pixel privacy gate", () => {
         })
 
         it("shows both sides of an edit so renamed pixels keep their old name", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             givenFiles({ ...definitionsChange, [PIXEL_FILE]: {
                 before: PIXEL_SOURCE, after: PIXEL_SOURCE,
                 changes: [removed(9, `        case .shown: return "sample_shown"`), added(9, `        case .shown: return "sample_displayed"`)],
@@ -387,7 +387,7 @@ describe("pixel privacy gate", () => {
         })
 
         it("collapses long snippets and cuts them off", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             const longSource = `enum SamplePixel: PixelKit.Event {\n${Array.from({ length: 40 }, (_, i) => `    case event${i}`).join("\n")}\n}\n`
             givenFiles({ ...definitionsChange, [PIXEL_FILE]: {
                 after: longSource,
@@ -401,7 +401,7 @@ describe("pixel privacy gate", () => {
         })
 
         it("links each file to its place in the PR diff", async () => {
-            givenLabels("privacy review required")
+            givenLabels("pixel privacy review required")
             dm.danger.github.pr = { html_url: "https://github.com/duckduckgo/apple-browsers/pull/1" }
             givenFiles({ ...pixelCodeChange, ...definitionsChange })
 
