@@ -102,7 +102,7 @@ async function hasSizeComment(): Promise<boolean> {
         return comments.some(comment => comment.user?.login === "github-actions[bot]" &&
             comment.body?.includes(commentMarker))
     } catch (error) {
-        console.warn("Could not check the existing iOS size warning", error)
+        console.warn("Could not check the existing iOS size warning:", error instanceof Error ? error.message : String(error))
         return false
     }
 }

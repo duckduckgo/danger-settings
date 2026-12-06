@@ -149,6 +149,23 @@ it("does not look up resolution feedback in a read-only run", async () => {
     expect(paginate).not.toHaveBeenCalled()
 })
 
+it("logs only the error message if comment lookup fails", async () => {
+    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, bundleBytes: 50_000_000 })
+    paginate.mockRejectedValueOnce(Object.assign(new Error("Comments unavailable"), {
+        request: { headers: { authorization: "secret" } },
+    }))
+    const log = jest.spyOn(console, "warn").mockImplementation(() => {})
+
+    try {
+        await iosAppSize()
+
+        expectNoFeedback()
+        expect(log).toHaveBeenCalledWith("Could not check the existing iOS size warning:", "Comments unavailable")
+    } finally {
+        log.mockRestore()
+    }
+})
+
 it("explains an invalid current measurement in the summary", async () => {
     process.env.IOS_SIZE_REPORT = "null"
 
