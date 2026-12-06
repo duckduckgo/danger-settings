@@ -17,7 +17,10 @@ interface SizeReport {
 
 const fullSha = /^[a-f0-9]{40}$/
 const bytesPerKilobyte = 1_000
-const wholeNumber = new Intl.NumberFormat("en-US")
+const bytesPerMegabyte = 1_000_000
+const megabyteDigits = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
+const megabyteFormat = new Intl.NumberFormat("en-US", megabyteDigits)
+const signedMegabyteFormat = new Intl.NumberFormat("en-US", { ...megabyteDigits, signDisplay: "exceptZero" })
 const commentMarker = "DangerID: danger-id-ios-app-size;"
 
 function readReport(json: string | undefined): SizeReport | undefined {
@@ -62,34 +65,27 @@ function summary(contents: string) {
     if (path) appendFileSync(path, `## iOS app size\n\n${contents}\n`)
 }
 
-function wholeKilobytes(bytes: number): number {
-    const magnitude = Math.round(Math.abs(bytes) / bytesPerKilobyte)
-    return bytes < 0 && magnitude !== 0 ? -magnitude : magnitude
-}
-
 function absoluteSizes(report: SizeReport): string {
     return [
         `Device Release build \`${report.sha}\`.`,
         "",
-        `- App bundle: ${wholeNumber.format(wholeKilobytes(report.bundleBytes))} KB`,
-        `- Main executable: ${wholeNumber.format(wholeKilobytes(report.executableBytes))} KB`,
+        `- App bundle: ${megabyteFormat.format(report.bundleBytes / bytesPerMegabyte)} MB`,
+        `- Main executable: ${megabyteFormat.format(report.executableBytes / bytesPerMegabyte)} MB`,
     ].join("\n")
 }
 
 function comparisonRow(label: string, base: number, current: number): string {
-    const delta = current - base
-    const deltaKilobytes = wholeKilobytes(delta)
-    const change = (deltaKilobytes > 0 ? "+" : "") + wholeNumber.format(deltaKilobytes)
-    const baseKilobytes = wholeNumber.format(wholeKilobytes(base))
-    const currentKilobytes = wholeNumber.format(wholeKilobytes(current))
-    return `| ${label} | ${baseKilobytes} KB | ${currentKilobytes} KB | ${change} |`
+    const baseMegabytes = megabyteFormat.format(base / bytesPerMegabyte)
+    const currentMegabytes = megabyteFormat.format(current / bytesPerMegabyte)
+    const change = signedMegabyteFormat.format((current - base) / bytesPerMegabyte)
+    return `| ${label} | ${baseMegabytes} MB | ${currentMegabytes} MB | ${change} |`
 }
 
 function comparisonTable(current: SizeReport, baseline: SizeReport): string {
     return [
         `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseline.sha.slice(0, 7)}\`.`,
         "",
-        "| Measurement | Main branch size | PR size | Change (KB) |",
+        "| Measurement | Main branch size | PR size | Change (MB) |",
         "| --- | ---: | ---: | ---: |",
         comparisonRow("App bundle", baseline.bundleBytes, current.bundleBytes),
         comparisonRow("Main executable", baseline.executableBytes, current.executableBytes),
@@ -144,7 +140,8 @@ export default async () => {
     if (threshold === undefined) return
 
     if (current.bundleBytes - baseline.bundleBytes >= threshold) {
-        warn("The iOS Release app bundle grew by at least the configured threshold.")
+        const thresholdMegabytes = megabyteFormat.format(threshold / bytesPerMegabyte)
+        warn(`The iOS Release app size grew by over ${thresholdMegabytes} MB`)
     } else if (await hasSizeComment()) {
         message("The iOS Release app size warning is resolved.")
     } else {

@@ -63,16 +63,24 @@ function expectNoFeedback() {
 it("warns at exactly 1024 decimal KB and formats both sizes and the run link", async () => {
     await iosAppSize()
 
-    expect(warn).toHaveBeenCalledWith("The iOS Release app bundle grew by at least the configured threshold.")
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Measurement | Main branch size | PR size | Change (KB) |"))
+    expect(warn).toHaveBeenCalledWith("The iOS Release app size grew by over 1.0 MB")
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Measurement | Main branch size | PR size | Change (MB) |"))
     expect(markdown).not.toHaveBeenCalledWith(expect.stringContaining("%"))
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000 KB | 51,024 KB | +1,024 |"))
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Main executable | 25,000 KB | 25,000 KB | 0 |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50.0 MB | 51.0 MB | +1.0 |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Main executable | 25.0 MB | 25.0 MB | 0.0 |"))
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(`[Build details](${runURL})`))
     const comparedCommits = "Device Release build `bbbbbbb` compared with base `aaaaaaa`."
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(comparedCommits))
     expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(comparedCommits))
     expect(paginate).not.toHaveBeenCalled()
+})
+
+it("formats a fractional MB threshold with one decimal place", async () => {
+    process.env.IOS_SIZE_ALERT_KB = "500"
+
+    await iosAppSize()
+
+    expect(warn).toHaveBeenCalledWith("The iOS Release app size grew by over 0.5 MB")
 })
 
 it("summarizes a below-threshold result without creating a new comment", async () => {
@@ -88,7 +96,7 @@ it("summarizes a below-threshold result without creating a new comment", async (
     expect(paginate).toHaveBeenCalledWith(danger.github.api.rest.issues.listComments, {
         owner: "duckduckgo", repo: "apple-browsers", issue_number: 27, per_page: 100,
     })
-    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| App bundle | 50,000 KB | 51,024 KB | +1,024 |"))
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| App bundle | 50.0 MB | 51.0 MB | +1.0 |"))
 })
 
 it("marks the existing bot size warning as resolved with the valid comparison", async () => {
@@ -99,17 +107,17 @@ it("marks the existing bot size warning as resolved with the valid comparison", 
 
     expect(warn).not.toHaveBeenCalled()
     expect(message).toHaveBeenCalledWith("The iOS Release app size warning is resolved.")
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000 KB | 50,000 KB | 0 |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50.0 MB | 50.0 MB | 0.0 |"))
 })
 
-it("rounds fractional decimal KB measurements and positive and negative half-KB ties", async () => {
+it("rounds decimal MB sizes and displays meaningful increases and decreases", async () => {
     process.env.IOS_SIZE_BASELINE = JSON.stringify({ ...baseline, bundleBytes: 50_000_499 })
-    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, bundleBytes: 50_001_999, executableBytes: 24_998_500 })
+    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, bundleBytes: 50_050_499, executableBytes: 24_940_000 })
 
     await iosAppSize()
 
-    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| App bundle | 50,000 KB | 50,002 KB | +2 |"))
-    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| Main executable | 25,000 KB | 24,999 KB | -2 |"))
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| App bundle | 50.0 MB | 50.1 MB | +0.1 |"))
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| Main executable | 25.0 MB | 24.9 MB | -0.1 |"))
 })
 
 it.each(["", "not JSON", JSON.stringify({ ...baseline, sha: currentSha }), JSON.stringify({ ...baseline, bundleBytes: -1 })])(
@@ -121,7 +129,7 @@ it.each(["", "not JSON", JSON.stringify({ ...baseline, sha: currentSha }), JSON.
 
         expectNoFeedback()
         expect(paginate).not.toHaveBeenCalled()
-        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("App bundle: 51,024 KB"))
+        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("App bundle: 51.0 MB"))
         expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("No valid cached measurement"))
     },
 )
@@ -149,7 +157,7 @@ it.each([undefined, "", "0", "-1", "1.5", "1e3", "9007199254740991"])(
 
         expectNoFeedback()
         expect(paginate).not.toHaveBeenCalled()
-        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| App bundle | 50,000 KB | 51,024 KB"))
+        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| App bundle | 50.0 MB | 51.0 MB"))
     },
 )
 
