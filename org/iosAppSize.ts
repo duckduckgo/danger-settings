@@ -16,7 +16,8 @@ interface SizeReport {
 }
 
 const fullSha = /^[a-f0-9]{40}$/
-const bytes = new Intl.NumberFormat("en-US")
+const bytesPerKilobyte = 1_000
+const wholeNumber = new Intl.NumberFormat("en-US")
 const commentMarker = "DangerID: danger-id-ios-app-size;"
 
 function readReport(json: string | undefined): SizeReport | undefined {
@@ -46,7 +47,7 @@ function sizeThreshold(): number | undefined {
     const value = process.env.IOS_SIZE_ALERT_KB?.trim()
     if (!value || !/^\d+$/.test(value)) return
 
-    const thresholdBytes = Number(value) * 1000
+    const thresholdBytes = Number(value) * bytesPerKilobyte
     return Number.isSafeInteger(thresholdBytes) && thresholdBytes > 0 ? thresholdBytes : undefined
 }
 
@@ -61,27 +62,36 @@ function summary(contents: string) {
     if (path) appendFileSync(path, `## iOS app size\n\n${contents}\n`)
 }
 
+function wholeKilobytes(bytes: number): number {
+    const magnitude = Math.round(Math.abs(bytes) / bytesPerKilobyte)
+    return bytes < 0 && magnitude !== 0 ? -magnitude : magnitude
+}
+
 function absoluteSizes(report: SizeReport): string {
     return [
         `Device Release build \`${report.sha}\`.`,
         "",
-        `- App bundle: ${bytes.format(report.bundleBytes)} bytes`,
-        `- Main executable: ${bytes.format(report.executableBytes)} bytes`,
+        `- App bundle: ${wholeNumber.format(wholeKilobytes(report.bundleBytes))} KB`,
+        `- Main executable: ${wholeNumber.format(wholeKilobytes(report.executableBytes))} KB`,
     ].join("\n")
 }
 
 function comparisonRow(label: string, base: number, current: number): string {
     const delta = current - base
-    const percent = (delta / base) * 100
-    const sign = delta > 0 ? "+" : ""
-    return `| ${label} | ${bytes.format(base)} | ${bytes.format(current)} | ${sign}${bytes.format(delta)} | ${sign}${percent.toFixed(2)}% |`
+    const deltaKilobytes = wholeKilobytes(delta)
+    const change = (deltaKilobytes > 0 ? "+" : "") + wholeNumber.format(deltaKilobytes)
+    const percent = ((delta / base) * 100).toFixed(2)
+    const changePercent = Number(percent) === 0 ? "0.00" : (delta > 0 ? "+" : "") + percent
+    const baseKilobytes = wholeNumber.format(wholeKilobytes(base))
+    const currentKilobytes = wholeNumber.format(wholeKilobytes(current))
+    return `| ${label} | ${baseKilobytes} | ${currentKilobytes} | ${change} | ${changePercent}% |`
 }
 
 function comparisonTable(current: SizeReport, baseline: SizeReport): string {
     return [
         `Device Release build \`${current.sha}\` compared with base \`${baseline.sha}\`.`,
         "",
-        "| Measurement | Base bytes | PR bytes | Change in bytes | Change |",
+        "| Measurement | Base (KB) | PR (KB) | Change (KB) | Change (%) |",
         "| --- | ---: | ---: | ---: | ---: |",
         comparisonRow("App bundle", baseline.bundleBytes, current.bundleBytes),
         comparisonRow("Main executable", baseline.executableBytes, current.executableBytes),
