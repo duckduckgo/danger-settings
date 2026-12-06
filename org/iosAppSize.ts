@@ -115,6 +115,18 @@ async function hasSizeComment(): Promise<boolean> {
 }
 
 export default async () => {
+    const expectedHead = process.env.IOS_SIZE_EXPECTED_HEAD
+    const expectedBase = process.env.IOS_SIZE_EXPECTED_BASE
+    if (expectedHead || expectedBase) {
+        const pr = danger.github?.pr
+        if (pr?.state !== "open" ||
+            (expectedHead && pr.head?.sha !== expectedHead) ||
+            (expectedBase && pr.base?.ref !== expectedBase)) {
+            summary("Skipped comparison because the pull request closed or changed after measurement.")
+            return
+        }
+    }
+
     const current = readReport(process.env.IOS_SIZE_REPORT)
     if (!current) {
         summary("No valid iOS Release device measurement was available for this build.")

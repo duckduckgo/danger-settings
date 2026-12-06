@@ -30,6 +30,8 @@ const current = { ...baseline, sha: currentSha, bundleBytes: 51_024_000, executa
 const runURL = "https://github.com/duckduckgo/apple-browsers/actions/runs/123"
 const summaryPath = "/tmp/size-summary.md"
 const originalEnvironment = process.env
+const openPR = { state: "open", head: { sha: currentSha }, base: { ref: "main" } }
+const github = danger.github as unknown as { pr?: typeof openPR }
 const paginate = danger.github.api.paginate as unknown as jest.Mock
 const existingWarning = {
     user: { login: "github-actions[bot]" },
@@ -48,6 +50,9 @@ beforeEach(() => {
         GITHUB_STEP_SUMMARY: summaryPath,
     }
     delete process.env.IOS_SIZE_MEASURED_BASE_SHA
+    delete process.env.IOS_SIZE_EXPECTED_HEAD
+    delete process.env.IOS_SIZE_EXPECTED_BASE
+    github.pr = openPR
     jest.clearAllMocks()
     paginate.mockResolvedValue([])
 })
@@ -63,6 +68,8 @@ function expectNoFeedback() {
 }
 
 it("warns at exactly 1024 decimal KB and formats both sizes and the run link", async () => {
+    delete github.pr
+
     await iosAppSize()
 
     expect(warn).toHaveBeenCalledWith("The iOS Release app size grew by over 1.0 MB")
@@ -75,6 +82,44 @@ it("warns at exactly 1024 decimal KB and formats both sizes and the run link", a
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(comparedCommits))
     expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(comparedCommits))
     expect(paginate).not.toHaveBeenCalled()
+})
+
+it("reports the comparison when the open pull request still matches the expected head and base", async () => {
+    process.env.IOS_SIZE_EXPECTED_HEAD = currentSha
+    process.env.IOS_SIZE_EXPECTED_BASE = "main"
+
+    await iosAppSize()
+
+    expect(warn).toHaveBeenCalledWith("The iOS Release app size grew by over 1.0 MB")
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50.0 MB | 51.0 MB | +1.0 |"))
+})
+
+it.each([
+    { state: "closed" },
+    { head: { sha: ancestorSha } },
+    { base: { ref: "release" } },
+])("skips feedback when the pull request is stale (%p)", async changedPR => {
+    process.env.IOS_SIZE_EXPECTED_HEAD = currentSha
+    process.env.IOS_SIZE_EXPECTED_BASE = "main"
+    github.pr = { ...openPR, ...changedPR }
+
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(paginate).not.toHaveBeenCalled()
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(
+        "Skipped comparison because the pull request closed or changed after measurement.",
+    ))
+})
+
+it("skips feedback when expected pull request information is unavailable", async () => {
+    process.env.IOS_SIZE_EXPECTED_HEAD = currentSha
+    delete github.pr
+
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("Skipped comparison"))
 })
 
 it("keeps the exact comparison unchanged when the measured SHA matches the base", async () => {
