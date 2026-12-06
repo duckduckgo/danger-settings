@@ -1,44 +1,159 @@
-jest.mock("danger", () => ({ markdown: jest.fn(), warn: jest.fn() }))
+jest.mock("danger", () => ({
+    danger: {
+        github: {
+            api: { paginate: jest.fn(), rest: { issues: { listComments: jest.fn() } } },
+            thisPR: { owner: "duckduckgo", repo: "apple-browsers", pull_number: 27 },
+        },
+    },
+    markdown: jest.fn(),
+    message: jest.fn(),
+    warn: jest.fn(),
+}))
+jest.mock("fs", () => ({ appendFileSync: jest.fn() }))
 
-import { markdown, warn } from "danger"
+import { appendFileSync } from "fs"
+import { danger, markdown, message, warn } from "danger"
 import iosAppSize from "../org/iosAppSize"
 
-const report = "| Metric | Change |\n| --- | --- |\n| App bundle | +1,024 KB |"
+const currentSha = "b".repeat(40)
+const baseSha = "a".repeat(40)
+const build = {
+    configuration: "Release",
+    sdk: "iphoneos",
+    sdkBuild: "24A1",
+    xcode: "Xcode 27.0\nBuild version 18A1",
+    architectures: ["arm64"],
+}
+const baseline = { schemaVersion: 1, sha: baseSha, build, bundleBytes: 50_000_000, executableBytes: 25_000_000 }
+const current = { ...baseline, sha: currentSha, bundleBytes: 51_024_000, executableBytes: 24_999_999 }
 const runURL = "https://github.com/duckduckgo/apple-browsers/actions/runs/123"
+const summaryPath = "/tmp/size-summary.md"
 const originalEnvironment = process.env
+const paginate = danger.github.api.paginate as unknown as jest.Mock
+const existingWarning = {
+    user: { login: "github-actions[bot]" },
+    body: "iOS size notice\n<!-- DangerID: danger-id-ios-app-size; -->",
+}
 
 beforeEach(() => {
     process.env = {
         ...originalEnvironment,
-        IOS_SIZE_REPORT: report,
+        IOS_SIZE_REPORT: JSON.stringify(current),
+        IOS_SIZE_BASELINE: JSON.stringify(baseline),
+        IOS_SIZE_BASE_SHA: baseSha,
+        IOS_SIZE_ALERT_KB: "1024",
         IOS_SIZE_RUN_URL: runURL,
+        IOS_SIZE_CAN_COMMENT: "true",
+        GITHUB_STEP_SUMMARY: summaryPath,
     }
     jest.clearAllMocks()
+    paginate.mockResolvedValue([])
 })
 
 afterEach(() => {
     process.env = originalEnvironment
 })
 
-it("warns and includes the size report and build link for an alert", () => {
-    process.env.IOS_SIZE_ALERT = "true"
+function expectNoFeedback() {
+    expect(warn).not.toHaveBeenCalled()
+    expect(message).not.toHaveBeenCalled()
+    expect(markdown).not.toHaveBeenCalled()
+}
 
-    iosAppSize()
+it("warns at exactly 1024 decimal KB and formats both sizes and the run link", async () => {
+    await iosAppSize()
 
-    expect(warn).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledWith("The iOS Release app bundle grew by at least the configured threshold.")
-    expect(markdown).toHaveBeenCalledWith(`${report}\n\n[Build details](${runURL})`)
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000,000 | 51,024,000 | +1,024,000 | +2.05% |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Main executable | 25,000,000 | 24,999,999 | -1 | -0.00% |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining(`[Build details](${runURL})`))
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(`compared with base \`${baseSha}\``))
+    expect(paginate).not.toHaveBeenCalled()
 })
 
-it.each(["false", undefined])("leaves no Danger feedback when the alert is %s", alert => {
-    if (alert === undefined) {
-        delete process.env.IOS_SIZE_ALERT
-    } else {
-        process.env.IOS_SIZE_ALERT = alert
-    }
+it("summarizes a below-threshold result without creating a new comment", async () => {
+    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, bundleBytes: 51_023_999 })
+    paginate.mockResolvedValue([
+        { user: { login: "human" }, body: existingWarning.body },
+        { user: existingWarning.user, body: "DangerID: danger-id-Danger;" },
+    ])
 
-    iosAppSize()
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(paginate).toHaveBeenCalledWith(danger.github.api.rest.issues.listComments, {
+        owner: "duckduckgo", repo: "apple-browsers", issue_number: 27, per_page: 100,
+    })
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("+1,023,999"))
+})
+
+it("marks the existing bot size warning as resolved with the valid comparison", async () => {
+    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, bundleBytes: 49_999_999 })
+    paginate.mockResolvedValue([existingWarning])
+
+    await iosAppSize()
 
     expect(warn).not.toHaveBeenCalled()
-    expect(markdown).not.toHaveBeenCalled()
+    expect(message).toHaveBeenCalledWith("The iOS Release app size warning is resolved.")
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000,000 | 49,999,999 | -1 | -0.00% |"))
+})
+
+it.each(["", "not JSON", JSON.stringify({ ...baseline, sha: currentSha }), JSON.stringify({ ...baseline, bundleBytes: -1 })])(
+    "shows measured sizes without feedback when the baseline is missing, invalid, or stale (%s)",
+    async invalidBaseline => {
+        process.env.IOS_SIZE_BASELINE = invalidBaseline
+
+        await iosAppSize()
+
+        expectNoFeedback()
+        expect(paginate).not.toHaveBeenCalled()
+        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("App bundle: 51,024,000 bytes"))
+        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("No valid cached measurement"))
+    },
+)
+
+it.each([{ sdkBuild: "24A2" }, { xcode: "Xcode 27.1" }, { architectures: ["arm64e"] }])(
+    "discards cached measurements for a different build identity (%p)",
+    async change => {
+        process.env.IOS_SIZE_BASELINE = JSON.stringify({ ...baseline, build: { ...build, ...change } })
+
+        await iosAppSize()
+
+        expectNoFeedback()
+        expect(paginate).not.toHaveBeenCalled()
+        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("different build configuration or toolchain"))
+    },
+)
+
+it.each([undefined, "", "0", "-1", "1.5", "1e3", "9007199254740991"])(
+    "still writes the complete comparison when the threshold is disabled (%s)",
+    async threshold => {
+        if (threshold === undefined) delete process.env.IOS_SIZE_ALERT_KB
+        else process.env.IOS_SIZE_ALERT_KB = threshold
+
+        await iosAppSize()
+
+        expectNoFeedback()
+        expect(paginate).not.toHaveBeenCalled()
+        expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("| App bundle | 50,000,000 | 51,024,000"))
+    },
+)
+
+it("does not look up resolution feedback in a read-only run", async () => {
+    process.env.IOS_SIZE_CAN_COMMENT = "false"
+    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, bundleBytes: 50_000_000 })
+
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(paginate).not.toHaveBeenCalled()
+})
+
+it("explains an invalid current measurement in the summary", async () => {
+    process.env.IOS_SIZE_REPORT = "null"
+
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("No valid iOS Release device measurement"))
 })
