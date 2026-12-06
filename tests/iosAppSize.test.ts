@@ -64,9 +64,10 @@ it("warns at exactly 1024 decimal KB and formats both sizes and the run link", a
     await iosAppSize()
 
     expect(warn).toHaveBeenCalledWith("The iOS Release app bundle grew by at least the configured threshold.")
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Measurement | Main branch size | PR size | Change (KB) | Change (%) |"))
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000 KB | 51,024 KB | +1,024 | +2.05% |"))
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Main executable | 25,000 KB | 25,000 KB | 0 | 0.00% |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Measurement | Main branch size | PR size | Change (KB) |"))
+    expect(markdown).not.toHaveBeenCalledWith(expect.stringContaining("%"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000 KB | 51,024 KB | +1,024 |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Main executable | 25,000 KB | 25,000 KB | 0 |"))
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(`[Build details](${runURL})`))
     const comparedCommits = "Device Release build `bbbbbbb` compared with base `aaaaaaa`."
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(comparedCommits))
@@ -98,7 +99,7 @@ it("marks the existing bot size warning as resolved with the valid comparison", 
 
     expect(warn).not.toHaveBeenCalled()
     expect(message).toHaveBeenCalledWith("The iOS Release app size warning is resolved.")
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000 KB | 50,000 KB | 0 | 0.00% |"))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000 KB | 50,000 KB | 0 |"))
 })
 
 it("rounds fractional decimal KB measurements and positive and negative half-KB ties", async () => {

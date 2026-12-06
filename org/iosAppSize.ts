@@ -80,19 +80,17 @@ function comparisonRow(label: string, base: number, current: number): string {
     const delta = current - base
     const deltaKilobytes = wholeKilobytes(delta)
     const change = (deltaKilobytes > 0 ? "+" : "") + wholeNumber.format(deltaKilobytes)
-    const percent = ((delta / base) * 100).toFixed(2)
-    const changePercent = Number(percent) === 0 ? "0.00" : (delta > 0 ? "+" : "") + percent
     const baseKilobytes = wholeNumber.format(wholeKilobytes(base))
     const currentKilobytes = wholeNumber.format(wholeKilobytes(current))
-    return `| ${label} | ${baseKilobytes} KB | ${currentKilobytes} KB | ${change} | ${changePercent}% |`
+    return `| ${label} | ${baseKilobytes} KB | ${currentKilobytes} KB | ${change} |`
 }
 
 function comparisonTable(current: SizeReport, baseline: SizeReport): string {
     return [
         `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseline.sha.slice(0, 7)}\`.`,
         "",
-        "| Measurement | Main branch size | PR size | Change (KB) | Change (%) |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        "| Measurement | Main branch size | PR size | Change (KB) |",
+        "| --- | ---: | ---: | ---: |",
         comparisonRow("App bundle", baseline.bundleBytes, current.bundleBytes),
         comparisonRow("Main executable", baseline.executableBytes, current.executableBytes),
     ].join("\n")
