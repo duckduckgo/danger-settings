@@ -81,9 +81,12 @@ function comparisonRow(label: string, base: number, current: number): string {
     return `| ${label} | ${baseMegabytes} MB | ${currentMegabytes} MB | ${change} |`
 }
 
-function comparisonTable(current: SizeReport, baseline: SizeReport): string {
+function comparisonTable(current: SizeReport, baseline: SizeReport, baseSha: string): string {
+    const source = baseline.sha === baseSha
+        ? ""
+        : ` The cached measurement is from equivalent ancestor \`${baseline.sha.slice(0, 7)}\`.`
     return [
-        `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseline.sha.slice(0, 7)}\`.`,
+        `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseSha.slice(0, 7)}\`.${source}`,
         "",
         "| Measurement | Main branch size | PR size | Change (MB) |",
         "| --- | ---: | ---: | ---: |",
@@ -124,7 +127,8 @@ export default async () => {
         summary(`${absoluteSizes(current)}\n\nThe tested base commit could not be resolved.`)
         return
     }
-    if (!baseline || baseline.sha !== baseSha) {
+    const measuredBaseSha = process.env.IOS_SIZE_MEASURED_BASE_SHA ?? baseSha
+    if (!fullSha.test(measuredBaseSha) || !baseline || baseline.sha !== measuredBaseSha) {
         summary(`${absoluteSizes(current)}\n\nBase commit \`${baseSha}\`. No valid cached measurement for the tested base commit.`)
         return
     }
@@ -133,7 +137,7 @@ export default async () => {
         return
     }
 
-    const comparison = comparisonTable(current, baseline)
+    const comparison = comparisonTable(current, baseline, baseSha)
     summary(comparison)
 
     const threshold = sizeThreshold()

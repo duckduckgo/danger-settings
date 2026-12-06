@@ -17,6 +17,7 @@ import iosAppSize from "../org/iosAppSize"
 
 const currentSha = "b".repeat(40)
 const baseSha = "a".repeat(40)
+const ancestorSha = "c".repeat(40)
 const build = {
     configuration: "Release",
     sdk: "iphoneos",
@@ -46,6 +47,7 @@ beforeEach(() => {
         IOS_SIZE_CAN_COMMENT: "true",
         GITHUB_STEP_SUMMARY: summaryPath,
     }
+    delete process.env.IOS_SIZE_MEASURED_BASE_SHA
     jest.clearAllMocks()
     paginate.mockResolvedValue([])
 })
@@ -73,6 +75,48 @@ it("warns at exactly 1024 decimal KB and formats both sizes and the run link", a
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(comparedCommits))
     expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(comparedCommits))
     expect(paginate).not.toHaveBeenCalled()
+})
+
+it("keeps the exact comparison unchanged when the measured SHA matches the base", async () => {
+    process.env.IOS_SIZE_MEASURED_BASE_SHA = baseSha
+
+    await iosAppSize()
+
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("compared with base `aaaaaaa`."))
+    expect(markdown).not.toHaveBeenCalledWith(expect.stringContaining("equivalent ancestor"))
+})
+
+it("identifies both the tested base and the equivalent ancestor used for the cached size", async () => {
+    process.env.IOS_SIZE_MEASURED_BASE_SHA = ancestorSha
+    process.env.IOS_SIZE_BASELINE = JSON.stringify({ ...baseline, sha: ancestorSha, bundleBytes: 49_724_000 })
+
+    await iosAppSize()
+
+    const source = "compared with base `aaaaaaa`. The cached measurement is from equivalent ancestor `ccccccc`."
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining(source))
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(source))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 49.7 MB | 51.0 MB | +1.3 |"))
+})
+
+it.each(["d".repeat(40), "not a commit", ""])("rejects a cached ancestor that does not match a valid measured SHA (%s)", async measuredSha => {
+    process.env.IOS_SIZE_MEASURED_BASE_SHA = measuredSha
+    process.env.IOS_SIZE_BASELINE = JSON.stringify({ ...baseline, sha: ancestorSha })
+
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(paginate).not.toHaveBeenCalled()
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("No valid cached measurement"))
+})
+
+it("rejects an equivalent ancestor report from a different toolchain", async () => {
+    process.env.IOS_SIZE_MEASURED_BASE_SHA = ancestorSha
+    process.env.IOS_SIZE_BASELINE = JSON.stringify({ ...baseline, sha: ancestorSha, build: { ...build, sdkBuild: "24A2" } })
+
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining("different build configuration or toolchain"))
 })
 
 it("formats a fractional MB threshold with one decimal place", async () => {
