@@ -68,7 +68,9 @@ it("warns at exactly 1024 decimal KB and formats both sizes and the run link", a
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| App bundle | 50,000 KB | 51,024 KB | +1,024 | +2.05% |"))
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Main executable | 25,000 KB | 25,000 KB | 0 | 0.00% |"))
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(`[Build details](${runURL})`))
-    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(`compared with base \`${baseSha}\``))
+    const comparedCommits = "Device Release build `bbbbbbb` compared with base `aaaaaaa`."
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining(comparedCommits))
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(comparedCommits))
     expect(paginate).not.toHaveBeenCalled()
 })
 

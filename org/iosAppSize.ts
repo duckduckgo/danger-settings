@@ -89,7 +89,7 @@ function comparisonRow(label: string, base: number, current: number): string {
 
 function comparisonTable(current: SizeReport, baseline: SizeReport): string {
     return [
-        `Device Release build \`${current.sha}\` compared with base \`${baseline.sha}\`.`,
+        `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseline.sha.slice(0, 7)}\`.`,
         "",
         "| Measurement | Main branch size | PR size | Change (KB) | Change (%) |",
         "| --- | ---: | ---: | ---: | ---: |",
