@@ -2,22 +2,22 @@ import { appendFileSync } from "fs"
 import { danger, markdown, message, warn } from "danger"
 
 interface SizeReport {
-    schemaVersion: number
     sha: string
     build: {
         configuration: string
         sdk: string
         sdkBuild: string
         xcode: string
-        architectures: string[]
+        deviceModel: string
+        exportMethod: string
     }
-    bundleBytes: number
-    executableBytes: number
+    downloadKB: number
+    installKB: number
 }
 
 const fullSha = /^[a-f0-9]{40}$/
 const bytesPerKilobyte = 1_000
-const bytesPerMegabyte = 1_000_000
+const kilobytesPerMegabyte = 1_000
 const megabyteDigits = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
 const megabyteFormat = new Intl.NumberFormat("en-US", megabyteDigits)
 const signedMegabyteFormat = new Intl.NumberFormat("en-US", { ...megabyteDigits, signDisplay: "exceptZero" })
@@ -29,16 +29,15 @@ function readReport(json: string | undefined): SizeReport | undefined {
     try {
         const report: SizeReport = JSON.parse(json)
         const build = report?.build
-        if (report?.schemaVersion === 1 &&
-            typeof report.sha === "string" && fullSha.test(report.sha) &&
+        if (typeof report?.sha === "string" && fullSha.test(report.sha) &&
             build?.configuration === "Release" &&
             build.sdk === "iphoneos" &&
             typeof build.sdkBuild === "string" && build.sdkBuild.trim() &&
             typeof build.xcode === "string" && build.xcode.trim() &&
-            Array.isArray(build.architectures) && build.architectures.length > 0 &&
-            build.architectures.every(arch => typeof arch === "string" && /^[a-z0-9_]+$/.test(arch)) &&
-            Number.isSafeInteger(report.executableBytes) && report.executableBytes > 0 &&
-            Number.isSafeInteger(report.bundleBytes) && report.bundleBytes >= report.executableBytes) {
+            typeof build.deviceModel === "string" && /^iPhone\d+,\d+$/.test(build.deviceModel) &&
+            build.exportMethod === "release-testing" &&
+            Number.isSafeInteger(report.downloadKB) && report.downloadKB > 0 &&
+            Number.isSafeInteger(report.installKB) && report.installKB >= report.downloadKB) {
             return report
         }
     } catch (error) {
@@ -50,14 +49,14 @@ function sizeThreshold(): number | undefined {
     const value = process.env.IOS_SIZE_ALERT_KB?.trim()
     if (!value || !/^\d+$/.test(value)) return
 
-    const thresholdBytes = Number(value) * bytesPerKilobyte
-    return Number.isSafeInteger(thresholdBytes) && thresholdBytes > 0 ? thresholdBytes : undefined
+    const thresholdKB = Number(value)
+    return Number.isSafeInteger(thresholdKB * bytesPerKilobyte) && thresholdKB > 0 ? thresholdKB : undefined
 }
 
 function comparableBuilds(current: SizeReport["build"], base: SizeReport["build"]): boolean {
     return current.sdkBuild === base.sdkBuild &&
         current.xcode === base.xcode &&
-        JSON.stringify(current.architectures) === JSON.stringify(base.architectures)
+        current.deviceModel === base.deviceModel
 }
 
 function summary(contents: string) {
@@ -67,17 +66,17 @@ function summary(contents: string) {
 
 function absoluteSizes(report: SizeReport): string {
     return [
-        `Device Release build \`${report.sha}\`.`,
+        `Xcode estimates for device Release build \`${report.sha.slice(0, 7)}\` on representative device \`${report.build.deviceModel}\`.`,
         "",
-        `- App bundle: ${megabyteFormat.format(report.bundleBytes / bytesPerMegabyte)} MB`,
-        `- Main executable: ${megabyteFormat.format(report.executableBytes / bytesPerMegabyte)} MB`,
+        `- Estimated download: ${megabyteFormat.format(report.downloadKB / kilobytesPerMegabyte)} MB`,
+        `- Estimated install: ${megabyteFormat.format(report.installKB / kilobytesPerMegabyte)} MB`,
     ].join("\n")
 }
 
 function comparisonRow(label: string, base: number, current: number): string {
-    const baseMegabytes = megabyteFormat.format(base / bytesPerMegabyte)
-    const currentMegabytes = megabyteFormat.format(current / bytesPerMegabyte)
-    const change = signedMegabyteFormat.format((current - base) / bytesPerMegabyte)
+    const baseMegabytes = megabyteFormat.format(base / kilobytesPerMegabyte)
+    const currentMegabytes = megabyteFormat.format(current / kilobytesPerMegabyte)
+    const change = signedMegabyteFormat.format((current - base) / kilobytesPerMegabyte)
     return `| ${label} | ${baseMegabytes} MB | ${currentMegabytes} MB | ${change} |`
 }
 
@@ -88,10 +87,12 @@ function comparisonTable(current: SizeReport, baseline: SizeReport, baseSha: str
     return [
         `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseSha.slice(0, 7)}\`.${source}`,
         "",
+        `Xcode estimates for representative device \`${current.build.deviceModel}\`. Warnings use estimated download size.`,
+        "",
         "| Measurement | Main branch size | PR size | Change (MB) |",
         "| --- | ---: | ---: | ---: |",
-        comparisonRow("App bundle", baseline.bundleBytes, current.bundleBytes),
-        comparisonRow("Main executable", baseline.executableBytes, current.executableBytes),
+        comparisonRow("Estimated download", baseline.downloadKB, current.downloadKB),
+        comparisonRow("Estimated install", baseline.installKB, current.installKB),
     ].join("\n")
 }
 
@@ -129,7 +130,7 @@ export default async () => {
 
     const current = readReport(process.env.IOS_SIZE_REPORT)
     if (!current) {
-        summary("No valid iOS Release device measurement was available for this build.")
+        summary("No valid iOS Release device size estimate was available for this build.")
         return
     }
 
@@ -141,11 +142,11 @@ export default async () => {
     }
     const measuredBaseSha = process.env.IOS_SIZE_MEASURED_BASE_SHA ?? baseSha
     if (!fullSha.test(measuredBaseSha) || !baseline || baseline.sha !== measuredBaseSha) {
-        summary(`${absoluteSizes(current)}\n\nBase commit \`${baseSha}\`. No valid cached measurement for the tested base commit.`)
+        summary(`${absoluteSizes(current)}\n\nBase commit \`${baseSha.slice(0, 7)}\`. No valid cached measurement for the tested base commit.`)
         return
     }
     if (!comparableBuilds(current.build, baseline.build)) {
-        summary(`${absoluteSizes(current)}\n\nBase commit \`${baseSha}\`. The cached measurement uses a different build configuration or toolchain.`)
+        summary(`${absoluteSizes(current)}\n\nBase commit \`${baseSha.slice(0, 7)}\`. The cached measurement uses a different device model or build toolchain.`)
         return
     }
 
@@ -155,11 +156,11 @@ export default async () => {
     const threshold = sizeThreshold()
     if (threshold === undefined) return
 
-    if (current.bundleBytes - baseline.bundleBytes >= threshold) {
-        const thresholdMegabytes = megabyteFormat.format(threshold / bytesPerMegabyte)
-        warn(`The iOS Release app size grew by over ${thresholdMegabytes} MB`)
+    if (current.downloadKB - baseline.downloadKB >= threshold) {
+        const thresholdMegabytes = megabyteFormat.format(threshold / kilobytesPerMegabyte)
+        warn(`The estimated iOS Release download size grew by over ${thresholdMegabytes} MB`)
     } else if (await hasSizeComment()) {
-        message("The iOS Release app size warning is resolved.")
+        message("The estimated iOS Release download size warning is resolved.")
     } else {
         return
     }
