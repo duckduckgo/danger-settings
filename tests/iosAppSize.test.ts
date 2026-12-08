@@ -27,7 +27,7 @@ const build = {
     exportMethod: "release-testing",
 }
 const baseline = { sha: baseSha, build, downloadKB: 50_000, installKB: 75_000 }
-const current = { ...baseline, sha: currentSha, downloadKB: 51_024, installKB: 74_999 }
+const current = { ...baseline, sha: currentSha, downloadKB: 51_025, installKB: 74_999 }
 const runURL = "https://github.com/duckduckgo/apple-browsers/actions/runs/123"
 const summaryPath = "/tmp/size-summary.md"
 const originalEnvironment = process.env
@@ -68,7 +68,7 @@ function expectNoFeedback() {
     expect(markdown).not.toHaveBeenCalled()
 }
 
-it("warns at exactly 1024 decimal KB and formats both sizes and the run link", async () => {
+it("warns one decimal KB above the limit and formats both sizes and the run link", async () => {
     delete github.pr
 
     await iosAppSize()
@@ -174,8 +174,8 @@ it("formats a fractional MB threshold with one decimal place", async () => {
     expect(warn).toHaveBeenCalledWith("The estimated iOS Release download size grew by over 0.5 MB")
 })
 
-it("does not warn when only the estimated install increase exceeds the threshold", async () => {
-    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, downloadKB: 51_023, installKB: 100_000 })
+it.each([51_023, 51_024])("does not warn at or below the download threshold (%d KB) even if install size grows", async downloadKB => {
+    process.env.IOS_SIZE_REPORT = JSON.stringify({ ...current, downloadKB, installKB: 100_000 })
     paginate.mockResolvedValue([
         { user: { login: "human" }, body: existingWarning.body },
         { user: existingWarning.user, body: "DangerID: danger-id-Danger;" },

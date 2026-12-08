@@ -156,7 +156,7 @@ export default async () => {
     const threshold = sizeThreshold()
     if (threshold === undefined) return
 
-    if (current.downloadKB - baseline.downloadKB >= threshold) {
+    if (current.downloadKB - baseline.downloadKB > threshold) {
         const thresholdMegabytes = megabyteFormat.format(threshold / kilobytesPerMegabyte)
         warn(`The estimated iOS Release download size grew by over ${thresholdMegabytes} MB`)
     } else if (await hasSizeComment()) {
