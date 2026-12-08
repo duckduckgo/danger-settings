@@ -36,6 +36,8 @@ const current = {
     universal: { downloadKB: 60_300, installKB: 100_400 },
 }
 const referenceLabel = "`iPhone19,2` (iOS 27.0)"
+const referenceWarning = "The estimated iOS Release download size grew by over 1.0 MB. The largest increase was 1.0 MB for `iPhone19,2`."
+const resolvedMessage = "The estimated iOS Release download size warning is resolved."
 const olderLabel = "`iPhone16,1` (iOS 18.0)"
 
 function withPhone(report: typeof current, sizes: Partial<typeof phone>) {
@@ -87,7 +89,7 @@ it("warns one decimal KB above the limit and formats both sizes and the run link
 
     await iosAppSize()
 
-    expect(warn).toHaveBeenCalledWith(`The estimated iOS Release download size grew by over 1.0 MB for ${referenceLabel}.`)
+    expect(warn).toHaveBeenCalledWith(referenceWarning)
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Measurement | Main branch size | PR size | Change (MB) |"))
     expect(markdown).not.toHaveBeenCalledWith(expect.stringContaining("%"))
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining("<summary>Other iPhone variants</summary>"))
@@ -108,7 +110,7 @@ it("reports the comparison when the open pull request still matches the expected
 
     await iosAppSize()
 
-    expect(warn).toHaveBeenCalledWith(`The estimated iOS Release download size grew by over 1.0 MB for ${referenceLabel}.`)
+    expect(warn).toHaveBeenCalledWith(referenceWarning)
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(`| ${referenceLabel} download | 50.0 MB | 51.0 MB | **+1.0** |`))
 })
 
@@ -187,7 +189,7 @@ it("formats a fractional MB threshold with one decimal place", async () => {
 
     await iosAppSize()
 
-    expect(warn).toHaveBeenCalledWith(`The estimated iOS Release download size grew by over 0.5 MB for ${referenceLabel}.`)
+    expect(warn).toHaveBeenCalledWith("The estimated iOS Release download size grew by over 0.5 MB. The largest increase was 1.0 MB for `iPhone19,2`.")
 })
 
 it.each([51_023, 51_024])("does not warn at or below the download threshold (%d KB) even if install sizes grow", async downloadKB => {
@@ -220,7 +222,7 @@ it("warns when only the universal download crosses the limit", async () => {
     await iosAppSize()
 
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith("The estimated iOS Release download size grew by over 1.0 MB for Universal.")
+    expect(warn).toHaveBeenCalledWith("The estimated iOS Release download size grew by over 1.0 MB. The largest increase was 1.1 MB for Universal.")
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining("| Universal download | 60.0 MB | 61.1 MB | **+1.1** |"))
 })
 
@@ -233,7 +235,7 @@ it("includes older devices and sends one warning when several variants cross the
     await iosAppSize()
 
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith("The estimated iOS Release download size grew by over 1.0 MB for 2 variants.")
+    expect(warn).toHaveBeenCalledWith("The estimated iOS Release download size grew by over 1.0 MB. The largest increase was 1.5 MB for `iPhone16,1`.")
     expect(markdown).toHaveBeenCalledWith(expect.stringContaining(`| ${olderLabel} download | 45.0 MB | 46.5 MB | **+1.5** |`))
     expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(`| ${olderLabel} download | 45.0 MB | 46.5 MB | **+1.5** |`))
 })
@@ -258,8 +260,44 @@ it("marks the existing bot size warning as resolved with the valid comparison", 
     await iosAppSize()
 
     expect(warn).not.toHaveBeenCalled()
-    expect(message).toHaveBeenCalledWith("The estimated iOS Release download size warning is resolved.")
-    expect(markdown).toHaveBeenCalledWith(expect.stringContaining(`| ${referenceLabel} download | 50.0 MB | 50.0 MB | 0.0 |`))
+    expect(message).toHaveBeenCalledWith(resolvedMessage)
+    expect(markdown).not.toHaveBeenCalled()
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(`| ${referenceLabel} download | 50.0 MB | 50.0 MB | 0.0 |`))
+})
+
+it("leaves an already resolved comment alone", async () => {
+    process.env.IOS_SIZE_REPORT = JSON.stringify(withPhone(current, { downloadKB: 49_999 }))
+    paginate.mockResolvedValue([{ ...existingWarning, body: `${resolvedMessage}\n${existingWarning.body}` }])
+
+    await iosAppSize()
+
+    expectNoFeedback()
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(`| ${referenceLabel} download | 50.0 MB | 50.0 MB | 0.0 |`))
+})
+
+it("groups equal iOS versions for a model and keeps raw size differences visible", async () => {
+    process.env.IOS_SIZE_BASELINE = JSON.stringify({
+        ...baseline,
+        iphones: [...baseline.iphones, { ...phone, osVersion: "27.1" }, { ...phone, osVersion: "27.2" }],
+    })
+    process.env.IOS_SIZE_REPORT = JSON.stringify({
+        ...current,
+        iphones: [
+            ...current.iphones,
+            { ...current.iphones[1], osVersion: "27.1" },
+            { ...current.iphones[1], osVersion: "27.2", installKB: 74_998 },
+        ],
+    })
+
+    await iosAppSize()
+
+    const grouped = "| `iPhone19,2` (iOS 27.0, 27.1) download | 50.0 MB | 51.0 MB | **+1.0** |"
+    const separate = "| `iPhone19,2` (iOS 27.2) download | 50.0 MB | 51.0 MB | **+1.0** |"
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(referenceWarning)
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining(grouped))
+    expect(markdown).toHaveBeenCalledWith(expect.stringContaining(separate))
+    expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(grouped))
 })
 
 it("rounds decimal MB sizes and displays meaningful increases and decreases", async () => {
@@ -300,7 +338,7 @@ it.each([{ sdkBuild: "24A2" }, { xcode: "Xcode 27.1" }, { deviceModel: "iPhone17
     },
 )
 
-it.each([undefined, "", "0", "-1", "1.5", "1e3", "9007199254740991"])(
+it.each([undefined, "", " ", "0", "-1", "1.5", "1e3", "9007199254740991"])(
     "still writes the complete comparison when the threshold is disabled (%s)",
     async threshold => {
         if (threshold === undefined) delete process.env.IOS_SIZE_ALERT_KB
@@ -311,6 +349,12 @@ it.each([undefined, "", "0", "-1", "1.5", "1e3", "9007199254740991"])(
         expectNoFeedback()
         expect(paginate).not.toHaveBeenCalled()
         expect(appendFileSync).toHaveBeenCalledWith(summaryPath, expect.stringContaining(`| ${referenceLabel} download | 50.0 MB | 51.0 MB`))
+        const diagnostic = expect.stringContaining("Set IOS_SIZE_ALERT_KB to a positive whole number of KB.")
+        if (threshold?.trim()) {
+            expect(appendFileSync).toHaveBeenCalledWith(summaryPath, diagnostic)
+        } else {
+            expect(appendFileSync).not.toHaveBeenCalledWith(summaryPath, diagnostic)
+        }
     },
 )
 
