@@ -13,6 +13,8 @@ interface SizeReport {
     }
     downloadKB: number
     installKB: number
+    universalDownloadKB: number
+    universalInstallKB: number
 }
 
 const fullSha = /^[a-f0-9]{40}$/
@@ -22,6 +24,11 @@ const megabyteDigits = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
 const megabyteFormat = new Intl.NumberFormat("en-US", megabyteDigits)
 const signedMegabyteFormat = new Intl.NumberFormat("en-US", { ...megabyteDigits, signDisplay: "exceptZero" })
 const commentMarker = "DangerID: danger-id-ios-app-size;"
+
+function validSizes(download: number, install: number): boolean {
+    return Number.isSafeInteger(download) && download > 0 &&
+        Number.isSafeInteger(install) && install >= download
+}
 
 function readReport(json: string | undefined): SizeReport | undefined {
     if (!json) return
@@ -36,8 +43,8 @@ function readReport(json: string | undefined): SizeReport | undefined {
             typeof build.xcode === "string" && build.xcode.trim() &&
             typeof build.deviceModel === "string" && /^iPhone\d+,\d+$/.test(build.deviceModel) &&
             build.exportMethod === "release-testing" &&
-            Number.isSafeInteger(report.downloadKB) && report.downloadKB > 0 &&
-            Number.isSafeInteger(report.installKB) && report.installKB >= report.downloadKB) {
+            validSizes(report.downloadKB, report.installKB) &&
+            validSizes(report.universalDownloadKB, report.universalInstallKB)) {
             return report
         }
     } catch (error) {
@@ -70,6 +77,8 @@ function absoluteSizes(report: SizeReport): string {
         "",
         `- Estimated download: ${megabyteFormat.format(report.downloadKB / kilobytesPerMegabyte)} MB`,
         `- Estimated install: ${megabyteFormat.format(report.installKB / kilobytesPerMegabyte)} MB`,
+        `- Universal download: ${megabyteFormat.format(report.universalDownloadKB / kilobytesPerMegabyte)} MB`,
+        `- Universal install: ${megabyteFormat.format(report.universalInstallKB / kilobytesPerMegabyte)} MB`,
     ].join("\n")
 }
 
@@ -87,12 +96,14 @@ function comparisonTable(current: SizeReport, baseline: SizeReport, baseSha: str
     return [
         `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseSha.slice(0, 7)}\`.${source}`,
         "",
-        `Xcode estimates for representative device \`${current.build.deviceModel}\`. Warnings use estimated download size.`,
+        `Xcode estimates for representative device \`${current.build.deviceModel}\`. Warnings use the iPhone download estimate.`,
         "",
         "| Measurement | Main branch size | PR size | Change (MB) |",
         "| --- | ---: | ---: | ---: |",
         comparisonRow("Estimated download", baseline.downloadKB, current.downloadKB),
         comparisonRow("Estimated install", baseline.installKB, current.installKB),
+        comparisonRow("Universal download", baseline.universalDownloadKB, current.universalDownloadKB),
+        comparisonRow("Universal install", baseline.universalInstallKB, current.universalInstallKB),
     ].join("\n")
 }
 
