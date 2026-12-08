@@ -6,17 +6,6 @@ interface Sizes {
     installKB: number
 }
 
-interface IPhoneVariant extends Sizes {
-    model: string
-    osVersion: string
-}
-
-interface SizeComparison {
-    device?: { model: string; versions: string[] }
-    current?: Sizes
-    baseline?: Sizes
-}
-
 interface SizeReport {
     sha: string
     build: {
@@ -24,11 +13,9 @@ interface SizeReport {
         sdk: string
         sdkBuild: string
         xcode: string
-        deviceModel: string
         exportMethod: string
     }
     universal: Sizes
-    iphones: IPhoneVariant[]
 }
 
 const fullSha = /^[a-f0-9]{40}$/
@@ -45,10 +32,6 @@ function validSizes(sizes: Sizes | undefined): boolean {
         Number.isSafeInteger(sizes.installKB) && sizes.installKB >= sizes.downloadKB
 }
 
-function variantKey(variant: IPhoneVariant): string {
-    return `${variant.model}@${variant.osVersion}`
-}
-
 function readReport(json: string | undefined): SizeReport | undefined {
     if (!json) return
 
@@ -60,14 +43,8 @@ function readReport(json: string | undefined): SizeReport | undefined {
             build.sdk === "iphoneos" &&
             typeof build.sdkBuild === "string" && build.sdkBuild.trim() &&
             typeof build.xcode === "string" && build.xcode.trim() &&
-            typeof build.deviceModel === "string" && /^iPhone\d+,\d+$/.test(build.deviceModel) &&
             build.exportMethod === "release-testing" &&
-            validSizes(report.universal) &&
-            Array.isArray(report.iphones) && report.iphones.length > 0 &&
-            report.iphones.every(variant => validSizes(variant) &&
-                typeof variant.model === "string" && /^iPhone\d+,\d+$/.test(variant.model) &&
-                typeof variant.osVersion === "string" && /^\d+(\.\d+)*$/.test(variant.osVersion)) &&
-            new Set(report.iphones.map(variantKey)).size === report.iphones.length) {
+            validSizes(report.universal)) {
             return report
         }
     } catch (error) {
@@ -83,9 +60,7 @@ function sizeThreshold(value: string | undefined): number | undefined {
 }
 
 function comparableBuilds(current: SizeReport["build"], base: SizeReport["build"]): boolean {
-    return current.sdkBuild === base.sdkBuild &&
-        current.xcode === base.xcode &&
-        current.deviceModel === base.deviceModel
+    return current.sdkBuild === base.sdkBuild && current.xcode === base.xcode
 }
 
 function summary(contents: string) {
@@ -93,93 +68,33 @@ function summary(contents: string) {
     if (path) appendFileSync(path, `## iOS app size\n\n${contents}\n`)
 }
 
-function formatSize(size: number | undefined): string {
-    return size === undefined ? "—" : `${megabyteFormat.format(size / kilobytesPerMegabyte)} MB`
-}
-
-function iphoneDevice(variant: IPhoneVariant) {
-    return { model: variant.model, versions: [variant.osVersion] }
-}
-
-function variantLabel(comparison: SizeComparison): string {
-    const { device } = comparison
-    return device ? `\`${device.model}\` (iOS ${device.versions.join(", ")})` : "Universal"
-}
-
-function groupIdenticalVariants<T extends SizeComparison>(comparisons: T[]): T[] {
-    const groups = new Map<string, T>()
-    for (const comparison of comparisons) {
-        const { device, baseline, current } = comparison
-        if (!device) {
-            groups.set("Universal", comparison)
-            continue
-        }
-        const key = JSON.stringify([
-            device.model, baseline?.downloadKB, baseline?.installKB, current?.downloadKB, current?.installKB,
-        ])
-        const group = groups.get(key)
-        if (group?.device) {
-            group.device.versions.push(...device.versions)
-        } else {
-            groups.set(key, { ...comparison, device: { ...device, versions: [...device.versions] } })
-        }
-    }
-    return Array.from(groups.values())
+function formatSize(size: number): string {
+    return `${megabyteFormat.format(size / kilobytesPerMegabyte)} MB`
 }
 
 function absoluteSizes(report: SizeReport): string {
-    const variants = groupIdenticalVariants([
-        { current: report.universal },
-        ...report.iphones.map(variant => ({ device: iphoneDevice(variant), current: variant })),
-    ])
     return [
-        `Xcode estimates for Release build \`${report.sha.slice(0, 7)}\`.`,
+        `Estimated sizes for Release build \`${report.sha.slice(0, 7)}\`.`,
         "",
         "| Variant | Estimated download | Estimated install |",
         "| --- | ---: | ---: |",
-        ...variants.map(variant =>
-            `| ${variantLabel(variant)} | ${formatSize(variant.current.downloadKB)} | ${formatSize(variant.current.installKB)} |`),
+        `| Universal | ${formatSize(report.universal.downloadKB)} | ${formatSize(report.universal.installKB)} |`,
     ].join("\n")
 }
 
-function compareSizes(current: SizeReport, baseline: SizeReport): SizeComparison[] {
-    const remaining = new Map(baseline.iphones.map(variant => [variantKey(variant), variant]))
-    const iphones = current.iphones.map(variant => {
-        const key = variantKey(variant)
-        const baselineVariant = remaining.get(key)
-        remaining.delete(key)
-        return { device: iphoneDevice(variant), current: variant, baseline: baselineVariant }
-    })
-    return [
-        { current: current.universal, baseline: baseline.universal },
-        ...iphones,
-        ...Array.from(remaining.values(), variant => ({ device: iphoneDevice(variant), baseline: variant })),
-    ]
-}
-
-function difference(current: number | undefined, base: number | undefined): number | undefined {
-    return current !== undefined && base !== undefined ? current - base : undefined
-}
-
-function comparisonRow(label: string, base: number | undefined, current: number | undefined, threshold?: number): string {
-    const delta = difference(current, base)
-    const change = delta === undefined ? "—" : signedMegabyteFormat.format(delta / kilobytesPerMegabyte)
-    const emphasized = threshold !== undefined && delta !== undefined && delta > threshold ? `**${change}**` : change
+function comparisonRow(label: string, base: number, current: number, threshold?: number): string {
+    const delta = current - base
+    const change = signedMegabyteFormat.format(delta / kilobytesPerMegabyte)
+    const emphasized = threshold !== undefined && delta > threshold ? `**${change}**` : change
     return `| ${label} | ${formatSize(base)} | ${formatSize(current)} | ${emphasized} |`
 }
 
-function comparisonTable(comparisons: SizeComparison[], threshold?: number): string {
+function comparisonTable(base: Sizes, current: Sizes, threshold?: number): string {
     return [
         "| Measurement | Main branch size | PR size | Change (MB) |",
         "| --- | ---: | ---: | ---: |",
-        ...comparisons.map(comparison => {
-            const { baseline, current } = comparison
-            const label = variantLabel(comparison)
-            return [
-                comparisonRow(`${label} download`, baseline?.downloadKB, current?.downloadKB, threshold),
-                comparisonRow(`${label} install`, baseline?.installKB, current?.installKB),
-            ].join("\n")
-        }),
+        comparisonRow("Universal download", base.downloadKB, current.downloadKB, threshold),
+        comparisonRow("Universal install", base.installKB, current.installKB),
     ].join("\n")
 }
 
@@ -187,18 +102,7 @@ function comparisonHeading(current: SizeReport, baseline: SizeReport, baseSha: s
     const source = baseline.sha === baseSha
         ? ""
         : ` The cached measurement is from equivalent ancestor \`${baseline.sha.slice(0, 7)}\`.`
-    return `Device Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseSha.slice(0, 7)}\`.${source}`
-}
-
-function comparisonComment(heading: string, comparisons: SizeComparison[], model: string, threshold: number): string {
-    const [universal, ...iphones] = comparisons
-    const reference = iphones.filter(variant => variant.device?.model === model)
-    const otherIPhones = iphones.filter(variant => variant.device?.model !== model)
-    const tables = [comparisonTable([universal, ...reference], threshold)]
-    if (otherIPhones.length > 0) {
-        tables.push(`<details>\n<summary>Other iPhone variants</summary>\n\n${comparisonTable(otherIPhones, threshold)}\n\n</details>`)
-    }
-    return [heading, ...tables].join("\n\n")
+    return `Release build \`${current.sha.slice(0, 7)}\` compared with base \`${baseSha.slice(0, 7)}\`.${source}`
 }
 
 async function hasActiveSizeWarning(): Promise<boolean> {
@@ -242,7 +146,7 @@ export default async () => {
 
     const current = readReport(process.env.IOS_SIZE_REPORT)
     if (!current) {
-        writeSummary("No valid iOS Release device size estimate was available for this build.")
+        writeSummary("No valid iOS Release size estimate was available for this build.")
         return
     }
 
@@ -258,33 +162,22 @@ export default async () => {
         return
     }
     if (!comparableBuilds(current.build, baseline.build)) {
-        writeSummary(`${absoluteSizes(current)}\n\nBase commit \`${baseSha.slice(0, 7)}\`. The cached measurement uses a different device model or build toolchain.`)
+        writeSummary(`${absoluteSizes(current)}\n\nBase commit \`${baseSha.slice(0, 7)}\`. The cached measurement uses a different build toolchain.`)
         return
     }
 
-    const comparisons = compareSizes(current, baseline)
-    const grouped = groupIdenticalVariants(comparisons)
     const heading = comparisonHeading(current, baseline, baseSha)
-    writeSummary(`${heading}\n\n${comparisonTable(grouped, threshold)}`)
+    const table = comparisonTable(baseline.universal, current.universal, threshold)
+    const comparison = `${heading}\n\n${table}`
+    writeSummary(comparison)
     if (threshold === undefined) return
 
-    let largestIncrease = threshold
-    let affected: SizeComparison | undefined
-    for (const comparison of comparisons) {
-        const delta = difference(comparison.current?.downloadKB, comparison.baseline?.downloadKB)
-        if (delta !== undefined && delta > largestIncrease) {
-            largestIncrease = delta
-            affected = comparison
-        }
-    }
-    if (!affected) {
+    if (current.universal.downloadKB - baseline.universal.downloadKB <= threshold) {
         if (await hasActiveSizeWarning()) message(resolvedMessage)
         return
     }
 
-    const variant = affected.device ? `\`${affected.device.model}\`` : "Universal"
-    warn(`The estimated iOS Release download size grew by over ${formatSize(threshold)}. The largest increase was ${formatSize(largestIncrease)} for ${variant}.`)
-    const comparison = comparisonComment(heading, grouped, current.build.deviceModel, threshold)
+    warn(`The estimated iOS Release download size grew by over ${formatSize(threshold)}.`)
     const runURL = process.env.IOS_SIZE_RUN_URL
     markdown(runURL ? `${comparison}\n\n[Build details](${runURL})` : comparison)
 }
