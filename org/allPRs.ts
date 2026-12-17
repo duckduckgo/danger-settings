@@ -184,34 +184,34 @@ export const newColors = async () => {
     }
 }
 
-async function extractUrl(filePath: string, regex: string, matchGroup: any): Promise<string> {
-    const fileContents = await danger.github.utils.fileContents(filePath);
-    var fileMatch = fileContents.match(regex);
-    var extractedUrl = '';
-    if (Array.isArray(fileMatch) && fileMatch.length > matchGroup) {
-        extractedUrl = fileMatch[matchGroup];
+const legacyIOSURLs = "iOS/Core/AppURLs.swift";
+
+async function checkForMismatch(
+    changedFiles: string[], sourcePath: string, sourceRegex: string, scriptPath: string, scriptRegex: string,
+    legacyPath?: string
+): Promise<string | undefined> {
+    const paths = legacyPath && !changedFiles.includes(sourcePath) ? [legacyPath, sourcePath] : [sourcePath, legacyPath];
+    if (![...paths, scriptPath].some(path => path && changedFiles.includes(path))) return;
+
+    let selectedPath = sourcePath;
+    let source = "";
+    for (const path of paths) {
+        if (!path) continue;
+        source = await danger.github.utils.fileContents(path);
+        if (source) {
+            selectedPath = path;
+            break;
+        }
     }
-
-    return extractedUrl;
-}
-
-async function checkForMismatch(modifiedFiles: any, sourceCodeUrlFilePath: string, sourceCodeUrlRegex: string, scriptFilePath: string, scriptRegex: string) {
-    const embeddedUrlFiles = [sourceCodeUrlFilePath, scriptFilePath];
-
-    // Run tests
-    if (modifiedFiles.some(path => embeddedUrlFiles.includes(path))) {
-        var sourceCodeFileContentsUrl = await extractUrl(sourceCodeUrlFilePath, sourceCodeUrlRegex, 1);
-        var scriptContentsUrl = await extractUrl(scriptFilePath, scriptRegex, 1);
-
-        return (sourceCodeFileContentsUrl != scriptContentsUrl);
-    }
-
-    return false;
+    const script = await danger.github.utils.fileContents(scriptPath);
+    const sourceURL = source.match(sourceRegex)?.[1] ?? "";
+    const scriptURL = script.match(scriptRegex)?.[1] ?? "";
+    return sourceURL !== scriptURL ? selectedPath : undefined;
 }
 
 async function trackerBlockingMismatch(modifiedFiles: any) {
     // Fail if Tracker Blocking config URL is different between code and script
-    let tdsUrlProviderFileiOSPath = 'iOS/Core/AppURLs.swift';
+    const tdsUrlProviderFileiOSPath = 'iOS/LocalPackages/AppStatistics/Sources/AppStatistics/AppURLs.swift';
     let updateEmbeddedFileiOSPath = 'iOS/scripts/update_embedded.sh';
     let tdsUrlProvideriOSRegex = 'static let trackerDataSet = URL.*string:.*staticBase.*trackerblocking\/(.*)\".*';
     let updateEmbeddediOSRegex = 'performUpdate \'https://staticcdn.duckduckgo.com/trackerblocking/(.*)\' \".*';
@@ -221,9 +221,9 @@ async function trackerBlockingMismatch(modifiedFiles: any) {
     let tdsUrlProvidermacOSRegex = 'public static let defaultTrackerDataURL = URL.string: \"(.*)\".*';
     let updateEmbeddedmacOSRegex = 'TDS_URL=\"(.*)\"';
 
-    const iosResult = await checkForMismatch(modifiedFiles, tdsUrlProviderFileiOSPath, tdsUrlProvideriOSRegex, updateEmbeddedFileiOSPath, updateEmbeddediOSRegex);
+    const iosResult = await checkForMismatch(modifiedFiles, tdsUrlProviderFileiOSPath, tdsUrlProvideriOSRegex, updateEmbeddedFileiOSPath, updateEmbeddediOSRegex, legacyIOSURLs);
     if (iosResult) {
-        fail(`iOS Content Tracker URL mismatch. Please check ${tdsUrlProviderFileiOSPath} and ${updateEmbeddedFileiOSPath}`)
+        fail(`iOS Content Tracker URL mismatch. Please check ${iosResult} and ${updateEmbeddedFileiOSPath}`)
     }
 
     const macosResult = await checkForMismatch(modifiedFiles, tdsUrlProviderFilemacOSPath, tdsUrlProvidermacOSRegex, updateEmbeddedFilemacOSPath, updateEmbeddedmacOSRegex);
@@ -234,9 +234,9 @@ async function trackerBlockingMismatch(modifiedFiles: any) {
 
 async function privacyConfigMismatch(modifiedFiles: any) {
     // Fail if Tracker Blocking config URL is different between code and script
-    let appConfigUrlProviderFileiOSPath = 'iOS/Core/AppURLs.swift';
+    const appConfigUrlProviderFileiOSPath = 'iOS/LocalPackages/BrowserPrivacy/Sources/EmbeddedPrivacyConfiguration/AppPrivacyConfigurationDataProvider.swift';
     let updateEmbeddedFileiOSPath = 'iOS/scripts/update_embedded.sh';
-    let configUrlProvideriOSRegex = 'static let privacyConfig = URL.*string:.*staticBase.*trackerblocking\/config\/(.*)\".*';
+    let configUrlProvideriOSRegex = 'static let privacyConfig = URL.*string:.*trackerblocking\/config\/(.*)\".*';
     let updateEmbeddediOSRegex = 'performUpdate \'https://staticcdn.duckduckgo.com/trackerblocking/config/(.*)\' \".*';
 
     let appConfigUrlProviderFilemacOSPath = 'macOS/DuckDuckGo/Application/AppConfigurationURLProvider.swift';
@@ -244,9 +244,9 @@ async function privacyConfigMismatch(modifiedFiles: any) {
     let configUrlProvidermacOSRegex = 'public static let defaultPrivacyConfigurationURL = URL.string: \"(.*)\".*';
     let updateEmbeddedmacOSRegex = 'CONFIG_URL=\"(.*)\"';
 
-    const iosResult = await checkForMismatch(modifiedFiles, appConfigUrlProviderFileiOSPath, configUrlProvideriOSRegex, updateEmbeddedFileiOSPath, updateEmbeddediOSRegex);
+    const iosResult = await checkForMismatch(modifiedFiles, appConfigUrlProviderFileiOSPath, configUrlProvideriOSRegex, updateEmbeddedFileiOSPath, updateEmbeddediOSRegex, legacyIOSURLs);
     if (iosResult) {
-        fail(`iOS Privacy Config URL mismatch. Please check ${appConfigUrlProviderFileiOSPath} and ${updateEmbeddedFileiOSPath}`)
+        fail(`iOS Privacy Config URL mismatch. Please check ${iosResult} and ${updateEmbeddedFileiOSPath}`)
     }
 
     const macosResult = await checkForMismatch(modifiedFiles, appConfigUrlProviderFilemacOSPath, configUrlProvidermacOSRegex, updateEmbeddedFilemacOSPath, updateEmbeddedmacOSRegex);
@@ -256,7 +256,7 @@ async function privacyConfigMismatch(modifiedFiles: any) {
 }
 
 export const embeddedFilesURLMismatch = async() => {
-    const modifiedFiles = danger.git.modified_files;
+    const modifiedFiles = [...danger.git.modified_files, ...danger.git.created_files];
 
     await trackerBlockingMismatch(modifiedFiles)
     await privacyConfigMismatch(modifiedFiles)
@@ -647,12 +647,14 @@ export const noNewPixelEventCases = async () => {
     // This file is iOS-only, so scope the check to apple-browsers.
     if (danger.github?.thisPR?.repo !== "apple-browsers") return;
 
-    const file = "iOS/Core/PixelEvent.swift";
+    const legacyPath = "iOS/Core/PixelEvent.swift";
+    const migratedPath = "iOS/LocalPackages/AppTelemetry/Sources/AppTelemetry/PixelEvent.swift";
     const changedFiles = [
         ...danger.git.modified_files,
         ...danger.git.created_files
     ];
-    if (!changedFiles.includes(file)) return;
+    const file = [migratedPath, legacyPath].find(path => changedFiles.includes(path));
+    if (!file) return;
 
     const diff = await danger.git.diffForFile(file);
     if (!diff) return;
@@ -671,8 +673,11 @@ export const noNewPixelEventCases = async () => {
     // over already-existing cases (e.g. a fresh per-case property) - that reintroduces those
     // identifiers as "added" lines without removing anything, since no prior switch existed to
     // remove lines from.
+    const before = diff.before || (file === migratedPath
+        ? await danger.github.utils.fileContents(legacyPath, danger.github.pr.base.repo.full_name, danger.git.base)
+        : "");
     const existingCases = new Set(
-        diff.before.split(/\n/).map(caseIdentifier).filter((id): id is string => id !== null)
+        before.split(/\n/).map(caseIdentifier).filter((id): id is string => id !== null)
     );
 
     const newCases: string[] = [];
