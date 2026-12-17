@@ -151,6 +151,21 @@ export const localizedStrings = async () => {
     }
 }
 
+export const maestroChanges = async () => {
+    if (danger.github.thisPR.repo !== "apple-browsers") return;
+
+    const changedFiles = [
+        ...danger.git.modified_files,
+        ...danger.git.created_files
+    ];
+    if (changedFiles.some(path => path.match(/^\.maestro\//))) {
+        warn(
+            "This PR changes Maestro files. We’re gradually moving iOS UI coverage to XCUITest, so please add tests " +
+            "for new features or regressions in `iOS/UITests/`. If this PR fixes a Maestro flow we still rely on, please go ahead."
+        );
+    }
+}
+
 export const licensedFonts = async () => {
     // Fail if licensed fonts are committed
     const modifiedFiles = danger.git.modified_files;
@@ -1166,6 +1181,7 @@ export default async () => {
     await userDefaultsWrapper()
     await remoteReleasableFeatureWarning()
     await localizedStrings()
+    await maestroChanges()
     await licensedFonts()
     await newColors()
     await embeddedFilesURLMismatch()
