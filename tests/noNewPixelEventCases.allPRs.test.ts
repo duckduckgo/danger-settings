@@ -193,3 +193,19 @@ describe("no new PixelEvent.swift cases check", () => {
         expect(failMessage).toContain("case .appLaunchFromWidget: return \"m_app_launch_widget\"")
     })
 })
+
+it("compares cases in the moved file to the legacy file at the base commit", async () => {
+    const migratedPath = "iOS/LocalPackages/AppTelemetry/Sources/AppTelemetry/PixelEvent.swift"
+    dm.danger.git.modified_files = [migratedPath]
+    dm.danger.git.base = "base-sha"
+    dm.danger.github.pr = { base: { repo: { full_name: "duckduckgo/apple-browsers" } } }
+    dm.danger.github.utils = { fileContents: jest.fn().mockResolvedValue("        case existingPixel") }
+    dm.addedLines = "+        case existingPixel\n+        case newLegacyPixel"
+
+    await noNewPixelEventCases()
+
+    expect(dm.danger.github.utils.fileContents).toHaveBeenCalledWith(PIXEL_EVENT_FILE, "duckduckgo/apple-browsers", "base-sha")
+    expect(dm.fail).toHaveBeenCalledTimes(1)
+    expect(dm.fail.mock.calls[0][0]).toContain("case newLegacyPixel")
+    expect(dm.fail.mock.calls[0][0]).not.toContain("case existingPixel")
+})

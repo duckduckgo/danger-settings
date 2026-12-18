@@ -66,7 +66,11 @@ function failMessages(): string[] {
 beforeEach(() => {
     files = {}
     execFileSyncMock.mockReset()
-    execFileSyncMock.mockReturnValue("")
+    execFileSyncMock.mockImplementation((_command, args) => {
+        if (args[0] !== "cat-file") return ""
+        const [revision, path] = args[2].split(":")
+        return (revision === "base-sha" ? files[path]?.before : files[path]?.after) ?? ""
+    })
     dm.fail = jest.fn().mockReturnValue(true);
     dm.message = jest.fn().mockReturnValue(true);
     dm.markdown = jest.fn().mockReturnValue(true);
@@ -74,6 +78,7 @@ beforeEach(() => {
     dm.danger = {
         git: {
             base: "base-sha",
+            head: "head-sha",
             modified_files: [],
             created_files: [],
             deleted_files: [],
@@ -97,6 +102,38 @@ beforeEach(() => {
 })
 
 describe("pixel privacy gate", () => {
+    it("reads the exact base and head blobs without fetching full diffs", async () => {
+        givenFiles({ [PIXEL_FILE]: { before: PIXEL_SOURCE, after: PIXEL_SOURCE, changes: [
+            removed(4, "    case old"), added(4, "    case shown")
+        ] } })
+        dm.danger.git.diffForFile = jest.fn()
+        dm.danger.github.utils.fileContents = jest.fn()
+
+        await pixelPrivacyGate()
+
+        for (const revision of ["base-sha", "head-sha"]) {
+            expect(execFileSyncMock).toHaveBeenCalledWith("git", ["cat-file", "blob", `${revision}:${PIXEL_FILE}`], expect.anything())
+        }
+        expect(dm.danger.git.diffForFile).not.toHaveBeenCalled()
+        expect(dm.danger.github.utils.fileContents).not.toHaveBeenCalled()
+        expect(failMessages()).toHaveLength(2)
+    })
+
+    it("falls back to GitHub for the original path when a renamed file's base blob is unavailable", async () => {
+        givenFiles({ [PIXEL_FILE]: { fromPath: "Old.swift", changes: [removed(4, "    case shown")] } })
+        execFileSyncMock.mockImplementation((_command, args) => {
+            if (args[0] === "cat-file") throw new Error("missing object")
+            return ""
+        })
+        dm.danger.github.utils.fileContents = jest.fn().mockResolvedValue(PIXEL_SOURCE)
+
+        await pixelPrivacyGate()
+
+        expect(dm.danger.github.utils.fileContents).toHaveBeenCalledTimes(1)
+        expect(dm.danger.github.utils.fileContents).toHaveBeenCalledWith("Old.swift", undefined, "base-sha")
+        expect(failMessages()).toHaveLength(1)
+    })
+
     it("does nothing outside the apple-browsers repo", async () => {
         dm.danger.github.thisPR.repo = "iOS"
         givenFiles({ [PIXEL_FILE]: { after: PIXEL_SOURCE, changes: [added(4, "    case shown")] } })
@@ -172,7 +209,7 @@ describe("pixel privacy gate", () => {
         })
 
         it("detects extensions of pixel types declared in other files", async () => {
-            execFileSyncMock.mockReturnValue("enum SamplePixel: PixelKit.Event {")
+            execFileSyncMock.mockReturnValueOnce("enum SamplePixel: PixelKit.Event {")
             const extensionSource = `extension SamplePixel {\n    var parameters: [String: String]? { ["source": "x"] }\n}\n`
             givenLabels("pixel privacy review required")
             givenFiles({ "iOS/SamplePixel+Parameters.swift": { after: extensionSource, changes: [added(2, `    var parameters: [String: String]? { ["source": "x"] }`)] } })
