@@ -2,7 +2,37 @@ import {fail, warn, message, markdown, danger} from "danger"
 import {execFileSync} from "child_process"
 import {createHash} from "crypto"
 
-export const prSize = async () => {
+type ChangesForFile = (file: string) => Promise<{ added: string, removed: string } | null>;
+
+// Danger reparses the entire PR for every structured diff. Its text diff also
+// fetches both file versions from GitHub, even for checks that only read added lines.
+function createDiffReader() {
+    async function readDiff(file: string) {
+        const patch = await danger.git.structuredDiffForFile(file);
+        if (!patch) return null;
+        const added: string[] = [];
+        const removed: string[] = [];
+        for (const chunk of patch.chunks) {
+            for (const change of chunk.changes) {
+                if (change.type === "add") added.push(change.content);
+                if (change.type === "del") removed.push(change.content);
+            }
+        }
+        return { ...patch, added: added.join("\n"), removed: removed.join("\n") };
+    }
+
+    const patches = new Map<string, ReturnType<typeof readDiff>>();
+    return (file: string) => {
+        let patch = patches.get(file);
+        if (!patch) {
+            patch = readDiff(file);
+            patches.set(file, patch);
+        }
+        return patch;
+    };
+}
+
+export const prSize = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     // Define file types to exclude for iOS and macOS projects
     const excludedExtensions = ['.xcodeproj', '.xcassets', '.xcworkspace'];
 
@@ -23,7 +53,7 @@ export const prSize = async () => {
     // Count additions
     let totalAdditions = 0;
     for (const file of filesToCheck) {
-        const diff = await danger.git.diffForFile(file);
+        const diff = await changesForFile(file);
         if (diff) {
             totalAdditions += diff.added.split('\n').length - 1;
         }
@@ -78,14 +108,14 @@ export const xcodeprojConfiguration_macOS = async () => {
     }
 }
 
-export const singletons = async () => {
+export const singletons = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     const changedFiles = [
         ...danger.git.modified_files,
         ...danger.git.created_files
     ].filter(file => file.endsWith(".swift"));
 
     for (const file of changedFiles) {
-        let diff = await danger.git.diffForFile(file);
+        let diff = await changesForFile(file);
         let addedLines = diff?.added.split(/\n/);
         const foundSingleton = addedLines?.find(value => /^\+(?!\s*\/\/)\s*(?:public|private|internal)?\s*static\s*(?:let|var)\s*shared(?:\s*:.+)?\s*=.*$/.test(value));
         if (foundSingleton) {
@@ -97,14 +127,14 @@ export const singletons = async () => {
     }
 }
 
-export const userDefaultsWrapper = async () => {
+export const userDefaultsWrapper = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     const changedFiles = [
         ...danger.git.modified_files,
         ...danger.git.created_files
     ].filter(file => file.endsWith(".swift"));
 
     for (const file of changedFiles) {
-        let diff = await danger.git.diffForFile(file);
+        let diff = await changesForFile(file);
         let addedLines = diff?.added.split(/\n/);
         const foundOccurrence = addedLines?.find(value => /^\+(?!\s*\/\/)\s*@UserDefaultsWrapper(?:\((?:.*\))?)?$/.test(value));
         if (foundOccurrence) {
@@ -116,14 +146,14 @@ export const userDefaultsWrapper = async () => {
     }
 }
 
-export const remoteReleasableFeatureWarning = async () => {
+export const remoteReleasableFeatureWarning = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     const changedFiles = [
         ...danger.git.modified_files,
         ...danger.git.created_files
     ].filter(file => file.endsWith(".swift"));
 
     for (const file of changedFiles) {
-        let diff = await danger.git.diffForFile(file);
+        let diff = await changesForFile(file);
         let addedLines = diff?.added.split(/\n/);
         if (addedLines?.find(value => value.startsWith("+") && value.includes(".remoteReleasable(.feature"))) {
             warn("⚠️ Parent feature flags do not support rollouts - if you wish to use a rollout for your feature, please use a subfeature flag.");
@@ -132,12 +162,12 @@ export const remoteReleasableFeatureWarning = async () => {
     }
 }
 
-export const localizedStrings = async () => {
+export const localizedStrings = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     const baseBranch = danger.github.pr.base.ref;
     if (!baseBranch.startsWith('release/') && !baseBranch.startsWith('hotfix/')) return;
 
     for (let file of danger.git.modified_files) {
-        let diff = await danger.git.diffForFile(file);
+        let diff = await changesForFile(file);
         let addedLines = diff?.added.split(/\n/);
         // The regex is equal to:
         // * word boundary
@@ -467,7 +497,7 @@ export const subscriptionFunnelOriginAsanaLink = async () => {
     }
 }
 
-export const pixelNamePrefix = async () => {
+export const pixelNamePrefix = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     const changedFiles = [
         ...danger.git.modified_files,
         ...danger.git.created_files
@@ -497,7 +527,7 @@ export const pixelNamePrefix = async () => {
     const offendingCases: { file: string; snippet: string }[] = [];
 
     for (const file of changedFiles) {
-        const diff = await danger.git.diffForFile(file);
+        const diff = await changesForFile(file);
         const addedLines = diff?.added.split(/\n/);
         if (!addedLines) continue;
 
@@ -525,14 +555,14 @@ export const pixelNamePrefix = async () => {
     }
 }
 
-export const debugViewVerbatimText = async () => {
+export const debugViewVerbatimText = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     const changedFiles = [
         ...danger.git.modified_files,
         ...danger.git.created_files
     ].filter(file => file.endsWith(".swift") && file.includes("Debug"));
 
     for (const file of changedFiles) {
-        let diff = await danger.git.diffForFile(file);
+        let diff = await changesForFile(file);
         let addedLines = diff?.added.split(/\n/);
         // Matches added, non-commented lines containing Text("...") — use Text(verbatim:) in debug views to avoid translation.
         const foundLine = addedLines?.find(value =>
@@ -545,7 +575,7 @@ export const debugViewVerbatimText = async () => {
     }
 }
 
-export const pixelKitSingletonUsage = async () => {
+export const pixelKitSingletonUsage = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     // PixelKit lives only in apple-browsers, so scope the check to that repo.
     if (danger.github?.thisPR?.repo !== "apple-browsers") return;
 
@@ -610,7 +640,7 @@ export const pixelKitSingletonUsage = async () => {
     const offences: { file: string; snippet: string }[] = [];
 
     for (const file of changedFiles) {
-        const diff = await danger.git.diffForFile(file);
+        const diff = await changesForFile(file);
         const addedLines = diff?.added.split(/\n/);
         if (!addedLines) continue;
 
@@ -796,7 +826,7 @@ const pixelReportOpenLineLimit = 20;
 type PixelCodeChange = { side: "+" | "-", path: string, line: string, key: string, order: number };
 type LineRange = [number, number];
 
-export const pixelPrivacyGate = async () => {
+export const pixelPrivacyGate = async (structuredDiffForFile = danger.git.structuredDiffForFile) => {
     if (danger.github?.thisPR?.repo !== "apple-browsers") return;
 
     const changedFiles = [
@@ -805,7 +835,7 @@ export const pixelPrivacyGate = async () => {
         ...danger.git.deleted_files
     ];
     const definitionFiles = changedFiles.filter(file => pixelDefinitionsPath.test(file));
-    const codeChanges = await pixelCodeChanges(changedFiles.filter(isSwiftSource));
+    const codeChanges = await pixelCodeChanges(changedFiles.filter(isSwiftSource), structuredDiffForFile);
     if (codeChanges.length === 0 && definitionFiles.length === 0) return;
 
     const labels = (danger.github?.issue?.labels ?? []).map(label => label.name);
@@ -846,23 +876,32 @@ async function anyLinesAdded(files: string[]) {
     return false;
 }
 
-async function pixelCodeChanges(files: string[]): Promise<PixelCodeChange[]> {
+async function swiftSourceAt(file: string, revision: string) {
+    try {
+        return execFileSync("git", ["cat-file", "blob", `${revision}:${file}`], {
+            encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024
+        });
+    } catch {
+        // Shallow checkouts may not include the PR's base and head commits.
+        return danger.github.utils.fileContents(file, undefined, revision);
+    }
+}
+
+async function pixelCodeChanges(files: string[], structuredDiffForFile: typeof danger.git.structuredDiffForFile): Promise<PixelCodeChange[]> {
     const knownTypes = pixelTypeNames();
     const typeBodyChanges: PixelCodeChange[] = [];
     const callSiteChanges: PixelCodeChange[] = [];
     let order = 0;
 
     for (const file of files) {
-        const structuredDiff = await danger.git.structuredDiffForFile(file);
+        const structuredDiff = await structuredDiffForFile(file);
         if (!structuredDiff) continue;
-        const diff = await danger.git.diffForFile(file);
-        const before = structuredDiff.fromPath && structuredDiff.fromPath !== file
-            ? await danger.github.utils.fileContents(structuredDiff.fromPath, undefined, danger.git.base)
-            : diff?.before;
-        const rangesBefore = pixelTypeRanges(before ?? "", knownTypes);
-        const rangesAfter = pixelTypeRanges(diff?.after ?? "", knownTypes);
-
         const changes = structuredDiff.chunks.reduce((all, chunk) => all.concat(chunk.changes), [] as typeof structuredDiff.chunks[0]["changes"]);
+        const rangesBefore = changes.some(change => change.type === "del")
+            ? pixelTypeRanges(await swiftSourceAt(structuredDiff.fromPath ?? file, danger.git.base), knownTypes) : [];
+        const rangesAfter = changes.some(change => change.type === "add")
+            ? pixelTypeRanges(await swiftSourceAt(file, danger.git.head), knownTypes) : [];
+
         for (let i = 0; i < changes.length; i++) {
             const change = changes[i];
             if (change.type === "normal") continue;
@@ -1088,7 +1127,7 @@ const errorProtocols = new Set(["Error", "LocalizedError", "CustomNSError", "Rec
 const typeDeclaration =
     /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|package|open|final|indirect|nonisolated)\s+)*(enum|struct|class|actor|extension)\s+([A-Za-z_][\w.]*)\s*(?:<[^{]*?>)?\s*(?::\s*([^{]*))?/;
 
-export const ddgErrorConformance = async () => {
+export const ddgErrorConformance = async (changesForFile: ChangesForFile = danger.git.diffForFile) => {
     // DDGError lives only in apple-browsers, so scope the check to that repo.
     if (danger.github?.thisPR?.repo !== "apple-browsers") return;
 
@@ -1106,7 +1145,7 @@ export const ddgErrorConformance = async () => {
         ...(danger.git.deleted_files ?? [])
     ].filter(file => file.endsWith(".swift"));
     for (const file of filesWithRemovals) {
-        const diff = await danger.git.diffForFile(file);
+        const diff = await changesForFile(file);
         for (const line of diff?.removed?.split(/\n/) ?? []) {
             const declaration = parseTypeDeclaration(line, "-");
             if (declaration && !declaration.isExtension) existingTypes.add(declaration.name);
@@ -1118,7 +1157,7 @@ export const ddgErrorConformance = async () => {
     // on their own they may be extending an existing type whose declaration the diff doesn't show.
     const types = new Map<string, { isDeclared: boolean, conformances: Set<string>, errorLine?: { file: string, snippet: string } }>();
     for (const file of changedFiles) {
-        const diff = await danger.git.diffForFile(file);
+        const diff = await changesForFile(file);
         for (const line of diff?.added?.split(/\n/) ?? []) {
             const declaration = parseTypeDeclaration(line, "+");
             if (!declaration) continue;
@@ -1179,13 +1218,14 @@ function parseTypeDeclaration(line: string, marker: "+" | "-") {
 
 // Default run
 export default async () => {
-    await prSize()
+    const changesForFile = createDiffReader();
+    await prSize(changesForFile)
     await internalLink()
     await xcodeprojConfiguration_macOS()
-    await singletons()
-    await userDefaultsWrapper()
-    await remoteReleasableFeatureWarning()
-    await localizedStrings()
+    await singletons(changesForFile)
+    await userDefaultsWrapper(changesForFile)
+    await remoteReleasableFeatureWarning(changesForFile)
+    await localizedStrings(changesForFile)
     await maestroChanges()
     await licensedFonts()
     await newColors()
@@ -1193,11 +1233,11 @@ export default async () => {
     await releaseAndHotfixBranchBSKChangeWarning()
     await featureFlagAsanaLink()
     await subscriptionFunnelOriginAsanaLink()
-    await pixelNamePrefix()
-    await debugViewVerbatimText()
-    await pixelKitSingletonUsage()
+    await pixelNamePrefix(changesForFile)
+    await debugViewVerbatimText(changesForFile)
+    await pixelKitSingletonUsage(changesForFile)
     await noNewPixelEventCases()
     await snapshotSubmodulePointer()
-    await pixelPrivacyGate()
-    await ddgErrorConformance()
+    await pixelPrivacyGate(changesForFile)
+    await ddgErrorConformance(changesForFile)
 }
