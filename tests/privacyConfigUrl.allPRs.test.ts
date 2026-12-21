@@ -283,3 +283,22 @@ describe("Privacy Config URL checks on macOS", () => {
     })
 
 })
+it("checks the relocated iOS privacy provider on script-only changes", async () => {
+    const provider = "iOS/LocalPackages/BrowserPrivacy/Sources/EmbeddedPrivacyConfiguration/AppPrivacyConfigurationDataProvider.swift"
+    const tracker = "iOS/LocalPackages/AppStatistics/Sources/AppStatistics/AppURLs.swift"
+    const script = "iOS/scripts/update_embedded.sh"
+    dm.danger.git.modified_files = [script]
+    dm.danger.github.utils.fileContents.mockImplementation(async (path: string) => ({
+        [provider]: 'static let privacyConfig = URL(string: "https://staticcdn.duckduckgo.com/trackerblocking/config/v6/ios-config.json")!',
+        [tracker]: 'static let trackerDataSet = URL(string: "\\(staticBase)/trackerblocking/v5/current/ios-tds.json")!',
+        [script]: [
+            "performUpdate 'https://staticcdn.duckduckgo.com/trackerblocking/v5/current/ios-tds.json' \"trackerData.json\"",
+            "performUpdate 'https://staticcdn.duckduckgo.com/trackerblocking/config/v5/ios-config.json' \"ios-config.json\"",
+        ].join("\n"),
+    }[path] ?? ""))
+
+    await embeddedFilesURLMismatch()
+
+    expect(dm.fail).toHaveBeenCalledTimes(1)
+    expect(dm.fail).toHaveBeenCalledWith(`iOS Privacy Config URL mismatch. Please check ${provider} and ${script}`)
+})
